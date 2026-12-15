@@ -1,0 +1,5 @@
+node_modules/
+*.tcv.json
+*.zip
+.synthetic-*/
+backups/
