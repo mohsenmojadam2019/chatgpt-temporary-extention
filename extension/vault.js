@@ -1,7 +1,7 @@
 import {read,write} from './db.js';
 import {transcript,normalizePassphrase,workerMatches,CORE_REVISION} from './core.js';
 const $=id=>document.getElementById(id);
-let items=[],selected=null,enabled=false,searchSeq=0;
+let items=[],selected=null,enabled=false,searchSeq=0,scanBusy=false,refreshTimer=null;
 const call=async m=>{const r=await chrome.runtime.sendMessage(m);if(!r?.ok)throw Error(r?.error||'خطای ارتباط');return r;};
 const status=t=>{$('status').textContent=t;};
 function action(id,fn){$(id).onclick=async()=>{const el=$(id);el.disabled=true;try{await fn();}catch(e){status(e.message);}finally{el.disabled=false;}};}
@@ -60,15 +60,18 @@ action('create',async()=>{
   if(!$('consent').checked)throw Error('ابتدا رضایت ذخیره محلی را تأیید کنید.');
   await checkWorker();
   const p=normalizePassphrase($('password').value);if(p!==normalizePassphrase($('confirm').value))throw Error('عبارت‌های رمز یکسان نیستند.');
-  await call({type:'setup',passphrase:p});$('password').value=$('confirm').value='';status('صندوق ایجاد شد. در تب‌های چت موقت باز، منتظر نشان سبز تأیید ذخیره بمانید؛ چت موقت را بازخوانی نکنید.');await refresh();
+  await call({type:'setup',passphrase:p});$('password').value=$('confirm').value='';status('صندوق ایجاد شد. در تب‌های چت موقت باز، منتظر نشان سبز تأیید ذخیره بمانید؛ چت موقت را بازخوانی نکنید.');await refresh();await scanAndRefresh();
 });
-action('scan',async()=>{
+async function scanAndRefresh(){
+  if(scanBusy)return;
+  scanBusy=true;$('scan').disabled=true;
   $('diagnostics').textContent='در حال بررسی تب‌های موقت باز…';
   try{
     await checkWorker();
     const r=await call({type:'scan-tabs'});
     const panel=$('diagnostics');panel.replaceChildren();
-    if(!r.tabs.length)panel.textContent='هیچ تب موقت با نشانه temporary-chat=true شناسایی نشد.';
+    if(!r.siteAccess)panel.textContent='مجوز دسترسی افزونه به chatgpt.com برقرار نیست.';
+    if(!r.tabs.length){const p=document.createElement('p');p.textContent='هیچ تب موقت با نشانه temporary-chat=true شناسایی نشد.';panel.append(p);}
     for(const t of r.tabs){
       const p=document.createElement('p');
       p.textContent=(t.ok?'✓ ':'✗ ')+t.label+' | '+t.visible+' پیام شناسایی‌شده | '+t.count+' پیام ثبت‌شده | '+t.reason;
@@ -76,8 +79,10 @@ action('scan',async()=>{
     }
     await refresh();
   }catch(e){$('diagnostics').textContent=e.message;throw e;}
-});
-action('toggle',async()=>{await call({type:'toggle',enabled:!enabled});await refresh();});
+  finally{scanBusy=false;$('scan').disabled=false;}
+}
+action('scan',scanAndRefresh);
+action('toggle',async()=>{await call({type:'toggle',enabled:!enabled});await refresh();if(enabled)await scanAndRefresh();});
 action('folder',async()=>{
   if(!window.showDirectoryPicker)throw Error('انتخاب پوشه در این مرورگر در دسترس نیست؛ از خروجی JSON استفاده کنید.');
   const f=await window.showDirectoryPicker({mode:'readwrite',id:'temporary-chat-vault'});
@@ -104,4 +109,5 @@ action('refresh',refresh);
 action('versionCheck',refresh);
 let searchTimer;$('search').addEventListener('input',()=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>renderList().catch(e=>status(e.message)),250);});
 $('version').textContent='Dashboard '+CORE_REVISION+' | Service Worker در حال بررسی';
-void refresh().catch(e=>status(e.message));
+chrome.runtime.onMessage.addListener(m=>{if(m?.type==='vault-archive-changed'){clearTimeout(refreshTimer);refreshTimer=setTimeout(()=>void refresh().catch(e=>status(e.message)),500);}});
+void refresh().then(()=>{if(enabled)void scanAndRefresh().catch(e=>status(e.message));}).catch(e=>status(e.message));

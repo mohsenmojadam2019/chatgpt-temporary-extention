@@ -1,6 +1,6 @@
 (()=>{
 'use strict';
-const revision='1.0.3';
+const revision='1.0.4';
 const prior=globalThis.__temporaryChatVaultInstance;
 if(prior?.revision===revision)return;
 prior?.dispose?.();
@@ -14,7 +14,7 @@ function route(){
 }
 function collect(){
   const root=document.querySelector('main')||document;
-  const nodes=[...root.querySelectorAll('[data-message-author-role="user"],[data-message-author-role="assistant"]')];
+  const nodes=[...document.querySelectorAll('[data-message-author-role="user"],[data-message-author-role="assistant"]')];
   for(const turn of root.querySelectorAll('[data-turn="user"],[data-turn="assistant"]')){
     if(!turn.matches('[data-message-author-role]')&&!turn.querySelector('[data-message-author-role="user"],[data-message-author-role="assistant"]'))nodes.push(turn);
   }

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Temporary Chat Vault",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "description": "Opt-in local encrypted archive for Temporary Chat only.",
   "minimum_chrome_version": "120",
   "permissions": [

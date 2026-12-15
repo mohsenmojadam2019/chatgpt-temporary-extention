@@ -21,7 +21,7 @@ test('content script sends visible messages, supports fallback turn DOM, and sto
   const root={querySelectorAll(selector){return selector.startsWith('[data-message-author-role')?[user]:selector.startsWith('[data-turn')?[assistant]:[];}};
   const calls=[],notices=[];
   const doc={
-    querySelector(selector){return selector==='main'?root:null;},querySelectorAll(){return [];},
+    querySelector(selector){return selector==='main'?root:null;},querySelectorAll(sel){return sel.startsWith('[data-message-author-role')?[user]:[];},
     body:{append(n){notices.push(n);}},createElement(){return {style:{},textContent:'',setAttribute(){},remove(){}};},
     addEventListener(){},removeEventListener(){},visibilityState:'visible'
   };
@@ -43,7 +43,7 @@ test('content script sends visible messages, supports fallback turn DOM, and sto
   assert.equal(calls.filter(m=>m.type==='capture').length,0);
   assert.ok(listener);
   const invoke=m=>new Promise(resolve=>listener(m,{},resolve));
-  assert.equal((await invoke({type:'vault-probe'})).revision,'1.0.3');
+  assert.equal((await invoke({type:'vault-probe'})).revision,'1.0.4');
   enabled=true;
   const r=await invoke({type:'vault-capture-now'});
   assert.equal(r.ok,true);assert.equal(r.visible,2);assert.equal(r.count,2);
@@ -60,4 +60,16 @@ test('content script sends visible messages, supports fallback turn DOM, and sto
   assert.equal(stopped.ok,false);
   assert.equal(calls.filter(m=>m.type==='capture').length,before);
   ctx.__temporaryChatVaultInstance.dispose();
+});
+
+import {snapshotVisible} from '../extension/snapshot.js';
+test('direct snapshot recognizes explicit visible message roles and rejects normal or changed routes',()=>{
+ const user=fixtureNode('user','u','Synthetic user',1),assistant=fixtureNode('assistant','a','Synthetic assistant',2);
+ const source='('+snapshotVisible.toString()+')';
+ const ctx=vm.createContext({URL,Node:{DOCUMENT_POSITION_FOLLOWING:4},location:new URL(TEMP),document:{querySelectorAll:s=>s.startsWith('[data-message-author-role')?[user,assistant]:[],querySelector:()=>null}});
+ const snap=vm.runInContext(source,ctx);
+ const id='c-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+ assert.equal(snap(id).messages.length,2);
+ assert.equal(snap('c-bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb').ok,false);
+ ctx.location=new URL(NORMAL);assert.equal(snap(id).ok,false);
 });

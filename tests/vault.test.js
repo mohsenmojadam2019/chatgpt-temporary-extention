@@ -61,9 +61,9 @@ test('1000 independent disk file reopen/decryption cycles, two distinct archives
   }finally{await rm(directory,{recursive:true,force:true});}
 });
 test('service worker integration: opt-in, separate chats, strict route, concurrent writes, reopen DB and restore',async()=>{
-  let listener;const injected=[],probed=new Set();
+  let listener;let mode='normal',access=true;const injected=[],direct=[],probed=new Set();
   const event=()=>({addListener(){}});
-  globalThis.chrome={runtime:{getURL:p=>'chrome-extension://fixture/'+p,onMessage:{addListener(fn){listener=fn;}},onStartup:event(),onInstalled:event()},tabs:{query:async()=>[{id:11,url:url(A),title:'fixture A'},{id:12,url:'https://chatgpt.com/c/normalchat'},{id:13,url:url(B),title:'fixture B'}],get:async id=>({url:id===11?url(A):id===13?url(B):'https://chatgpt.com/c/normalchat'}),sendMessage:async (id,m)=>{if(!probed.has(id))return undefined;if(m.type==='vault-probe')return {revision:CORE_REVISION};if(m.type==='vault-capture-now')return {revision:CORE_REVISION,ok:true,visible:1,count:1,reason:'fixture'};return {revision:CORE_REVISION};}},scripting:{executeScript:async x=>{injected.push(x.target.tabId);probed.add(x.target.tabId);}},alarms:{get:async()=>({}),create:async()=>{},onAlarm:event()}};
+  globalThis.chrome={runtime:{sendMessage:async()=>{},getURL:p=>'chrome-extension://fixture/'+p,onMessage:{addListener(fn){listener=fn;}},onStartup:event(),onInstalled:event()},tabs:{query:async()=>[{id:11,url:url(A),title:'fixture A'},{id:12,url:'https://chatgpt.com/c/normalchat'},{id:13,url:url(B),title:'fixture B'}],get:async id=>({url:id===11?url(A):id===13?url(B):'https://chatgpt.com/c/normalchat'}),sendMessage:async (id,m)=>{if(!probed.has(id))return undefined;if(m.type==='vault-probe')return {revision:CORE_REVISION};if(m.type==='vault-capture-now'){if(mode==='fallback')throw Error('message port closed');return {revision:CORE_REVISION,ok:true,visible:1,count:1,reason:'fixture'};}return {revision:CORE_REVISION};}},scripting:{executeScript:async x=>{if(x.func){const id=x.target.tabId===11?A:B;direct.push(x.target.tabId);if(id===B)throw Error('fixture injection denied');return [{frameId:0,result:{ok:true,...payload(id,[msg('u','user','chat A'),msg('a','assistant','response A')])}}];}injected.push(x.target.tabId);probed.add(x.target.tabId);}},permissions:{contains:async()=>access},alarms:{get:async()=>({}),create:async()=>{},onAlarm:event()}};
   await import('../extension/background.js');
   const ui={url:'chrome-extension://fixture/vault.html'};
   const sender=id=>({frameId:0,url:url(id),tab:{id:id===A?11:13,url:url(id)}});
@@ -74,7 +74,7 @@ test('service worker integration: opt-in, separate chats, strict route, concurre
   assert.equal((await send({type:'status'})).coreRevision,CORE_REVISION);
   assert.equal((await send({type:'setup',passphrase:'4826'})).ok,true);
   assert.deepEqual(injected.sort((a,b)=>a-b),[11,13]);
-  const scan=await send({type:'scan-tabs'});assert.equal(scan.ok,true);assert.equal(scan.tabs.length,2);assert.ok(scan.tabs.every(t=>t.ok&&t.count===1));assert.equal(injected.length,2);
+  const scan=await send({type:'scan-tabs'});assert.equal(scan.ok,true);assert.equal(scan.siteAccess,true);assert.equal(scan.tabs.length,2);assert.ok(scan.tabs.every(t=>t.ok&&t.count===1));assert.equal(injected.length,2);
   assert.equal((await send({type:'scan-tabs'},sender(A))).ok,false);
   const spaSender={...sender(A),url:'https://chatgpt.com/'};
   assert.equal((await send({type:'status',url:url(A)},spaSender)).enabled,true);
@@ -90,6 +90,8 @@ test('service worker integration: opt-in, separate chats, strict route, concurre
   assert.equal((await send({type:'list'})).archives.length,2);
   assert.equal((await send({type:'read',id:A})).archive.messages.length,2);
   assert.equal((await send({type:'read',id:B})).archive.messages[0].text,'chat B');
+  mode='fallback';const repaired=await send({type:'scan-tabs'});assert.equal(repaired.ok,true);assert.equal(repaired.tabs[0].ok,true);assert.equal(repaired.tabs[0].count,2);assert.equal(repaired.tabs[1].ok,false);assert.deepEqual(direct.sort((a,b)=>a-b),[11,13]);
+  access=false;const denied=await send({type:'scan-tabs'});assert.equal(denied.siteAccess,false);assert.ok(denied.tabs.every(t=>!t.ok));assert.equal(direct.length,2);access=true;mode='normal';
   const {database,read}=await import('../extension/db.js?fresh-connection');
   const db=await database();const settings=await read('meta','settings');assert.equal(settings.enabled,true);
   assert.equal((await open(await read('archives',A),settings.key)).messages[1].text,'response A');db.close();
