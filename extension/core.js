@@ -17,7 +17,7 @@ export function b64(bytes) {
 export function unb64(s) { return Uint8Array.from(atob(s),x=>x.charCodeAt(0)); }
 export function randomSalt(){return b64(crypto.getRandomValues(new Uint8Array(16)));}
 export async function derive(passphrase,salt) {
-  if(typeof passphrase!=='string'||passphrase.length<12) throw Error('رمز باید حداقل ۱۲ کاراکتر باشد.');
+  if(typeof passphrase!=='string'||(passphrase.length<12&&!(passphrase.length===4&&/^[0-9]{4}$/.test(passphrase)))) throw Error('رمز باید PIN چهاررقمی انگلیسی یا عبارت حداقل ۱۲ کاراکتری باشد.');
   const raw=await crypto.subtle.importKey('raw',enc.encode(passphrase),'PBKDF2',false,['deriveKey']);
   return crypto.subtle.deriveKey({name:'PBKDF2',salt:unb64(salt),iterations:600000,hash:'SHA-256'},raw,{name:'AES-GCM',length:256},false,['encrypt','decrypt']);
 }

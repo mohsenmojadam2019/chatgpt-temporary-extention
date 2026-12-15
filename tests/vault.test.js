@@ -121,3 +121,15 @@ test('disk mirror writes distinct vault namespaces, denied permissions and faile
     assert.equal((await open(JSON.parse(await readFile(file,'utf8')),key)).messages[0].text,'updated');
   }finally{await rm(directory,{recursive:true,force:true});}
 });
+
+ test('four-digit PIN derives a recoverable key; legacy passphrases remain supported',async()=>{
+  const salt=randomSalt();
+  const pin='4826';
+  const key=await derive(pin,salt);
+  const a=merge(null,payload(A,[msg('u','user','PIN fixture')]),1);
+  const r=await seal(a,key,salt);
+  assert.deepEqual(await open(r,await derive(pin,salt)),a);
+  await assert.rejects(open(r,await derive('4827',salt)));
+  for(const invalid of ['123','12345','abcd','12a4','shortpass','4826\n'])await assert.rejects(derive(invalid,salt));
+  assert.equal((await derive(pass,salt)).extractable,false);
+});
