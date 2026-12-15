@@ -1,4 +1,4 @@
-import {route,validId,derive,randomSalt,seal,open,merge,validateCapture} from './core.js';
+import {CORE_REVISION,route,validId,derive,randomSalt,seal,open,merge,validateCapture} from './core.js';
 import {read,write} from './db.js';
 import {writeMirrorFile} from './mirror.js';
 let queue=Promise.resolve(), mirrorQueue=Promise.resolve();
@@ -62,7 +62,7 @@ async function handle(m,s){
   if(!authorizedUI(s))throw Error('Unauthorized request');
   const settings=await meta();
   switch(m?.type){
-    case 'status':return {enabled:!!settings?.enabled,configured:!!settings,folder:(await read('meta','folder'))?.handle?.name||'',mirror:await read('meta','mirrorStatus')||null};
+    case 'status':return {coreRevision:CORE_REVISION,enabled:!!settings?.enabled,configured:!!settings,folder:(await read('meta','folder'))?.handle?.name||'',mirror:await read('meta','mirrorStatus')||null};
     case 'setup':{
       if(settings)throw Error('Vault already exists');
       const salt=randomSalt(),key=await derive(m.passphrase,salt);

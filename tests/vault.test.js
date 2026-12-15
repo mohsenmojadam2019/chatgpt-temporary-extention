@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtemp,writeFile,readFile,rm,rename} from 'node:fs/promises';
 import {join} from 'node:path';
 import 'fake-indexeddb/auto';
-import {route,merge,derive,randomSalt,seal,open,validateCapture,transcript} from '../extension/core.js';
+import {CORE_REVISION,workerMatches,normalizePassphrase,route,merge,derive,randomSalt,seal,open,validateCapture,transcript} from '../extension/core.js';
 import {mirrorFileName,writeMirrorFile} from '../extension/mirror.js';
 const A='c-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',B='c-bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
 const url=id=>'https://chatgpt.com/c/'+id.slice(2)+'?temporary-chat=true';
@@ -71,7 +71,8 @@ test('service worker integration: opt-in, separate chats, strict route, concurre
   const capture=(id,messages,s=sender(id))=>send({type:'capture',...payload(id,messages)},s);
   assert.equal((await capture(A,[msg('u','user','before consent')])).enabled,false);
   assert.equal((await send({type:'list'})).archives.length,0);
-  assert.equal((await send({type:'setup',passphrase:pass})).ok,true);
+  assert.equal((await send({type:'status'})).coreRevision,CORE_REVISION);
+  assert.equal((await send({type:'setup',passphrase:'4826'})).ok,true);
   assert.deepEqual(injected.sort((a,b)=>a-b),[11,13]);
   const regular={frameId:0,url:'https://chatgpt.com/c/aaaaaaaa',tab:{id:1,url:'https://chatgpt.com/c/aaaaaaaa'}};
   assert.equal((await capture(A,[msg('u','user','normal chat')],regular)).ok,false);
@@ -92,7 +93,7 @@ test('service worker integration: opt-in, separate chats, strict route, concurre
   assert.equal((await capture(A,[msg('x','user','after stop')])).enabled,false);
   const exported=await send({type:'export'});assert.equal(exported.records.length,2);
   assert.equal((await send({type:'import',records:exported.records,passphrase:'invalid-password-123'})).ok,false);
-  assert.equal((await send({type:'import',records:exported.records,passphrase:pass})).imported,0);
+  assert.equal((await send({type:'import',records:exported.records,passphrase:'۴۸۲۶'})).imported,0);
   assert.equal((await send({type:'list'})).archives.length,2);
 });
 
@@ -129,7 +130,18 @@ test('disk mirror writes distinct vault namespaces, denied permissions and faile
   const a=merge(null,payload(A,[msg('u','user','PIN fixture')]),1);
   const r=await seal(a,key,salt);
   assert.deepEqual(await open(r,await derive(pin,salt)),a);
+  assert.deepEqual(await open(r,await derive('۴۸۲۶',salt)),a);
+  assert.deepEqual(await open(r,await derive('٤٨٢٦',salt)),a);
   await assert.rejects(open(r,await derive('4827',salt)));
   for(const invalid of ['123','12345','abcd','12a4','shortpass','4826\n'])await assert.rejects(derive(invalid,salt));
   assert.equal((await derive(pass,salt)).extractable,false);
+});
+
+ test('dashboard detects legacy or mismatched worker before setup',()=>{
+  assert.equal(workerMatches({configured:false}),false);
+  assert.equal(workerMatches({coreRevision:'1.0.1'}),false);
+  assert.equal(workerMatches({coreRevision:CORE_REVISION}),true);
+  assert.equal(normalizePassphrase('۱۲۳۴'),'1234');
+  assert.equal(normalizePassphrase('١٢٣٤'),'1234');
+  assert.equal(normalizePassphrase('۱۲۳۴-long-legacy'),'۱۲۳۴-long-legacy');
 });

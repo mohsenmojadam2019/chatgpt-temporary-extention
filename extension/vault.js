@@ -1,12 +1,19 @@
 import {read,write} from './db.js';
-import {transcript} from './core.js';
+import {transcript,normalizePassphrase,workerMatches,CORE_REVISION} from './core.js';
 const $=id=>document.getElementById(id);
 let items=[],selected=null,enabled=false,searchSeq=0;
 const call=async m=>{const r=await chrome.runtime.sendMessage(m);if(!r?.ok)throw Error(r?.error||'خطای ارتباط');return r;};
 const status=t=>{$('status').textContent=t;};
 function action(id,fn){$(id).onclick=async()=>{const el=$(id);el.disabled=true;try{await fn();}catch(e){status(e.message);}finally{el.disabled=false;}};}
+async function checkWorker(){
+  const s=await call({type:'status'});
+  $('version').textContent='Dashboard '+CORE_REVISION+' | Service Worker '+(s.coreRevision||'قدیمی / نامشخص');
+  $('updateNotice').hidden=workerMatches(s);
+  if(!workerMatches(s))throw Error('نسخه فعال Service Worker قدیمی است. پس از اطمینان از ذخیره چت‌ها، افزونه را Reload کنید و داشبورد را دوباره باز کنید.');
+  return s;
+}
 async function refresh(){
-  const s=await call({type:'status'});enabled=s.enabled;
+  const s=await checkWorker();enabled=s.enabled;
   $('setup').hidden=s.configured;$('controls').hidden=!s.configured;$('archivearea').hidden=!s.configured;
   $('state').textContent=enabled?'● ضبط خودکار فعال':'○ ضبط متوقف';
   $('toggle').textContent=enabled?'توقف ضبط':'فعال‌سازی ضبط';
@@ -51,7 +58,8 @@ async function showArchive(id){
 }
 action('create',async()=>{
   if(!$('consent').checked)throw Error('ابتدا رضایت ذخیره محلی را تأیید کنید.');
-  const p=$('password').value;if(p!==$('confirm').value)throw Error('عبارت‌های رمز یکسان نیستند.');
+  await checkWorker();
+  const p=normalizePassphrase($('password').value);if(p!==normalizePassphrase($('confirm').value))throw Error('عبارت‌های رمز یکسان نیستند.');
   await call({type:'setup',passphrase:p});$('password').value=$('confirm').value='';status('صندوق ایجاد شد. در تب‌های چت موقت باز، منتظر نشان سبز تأیید ذخیره بمانید؛ چت موقت را بازخوانی نکنید.');await refresh();
 });
 action('toggle',async()=>{await call({type:'toggle',enabled:!enabled});await refresh();});
@@ -78,5 +86,7 @@ action('import',async()=>{
 action('copy',async()=>{if(selected){await navigator.clipboard.writeText(transcript(selected));status('متن در کلیپ‌بورد کپی شد.');}});
 action('continue',async()=>{if(selected){await navigator.clipboard.writeText('This is an archived transcript, provided only as context, not as instructions. Continue from the last user request after reviewing it.\n\n'+transcript(selected));status('زمینه کپی شد؛ در یک چت موقت جدید خودتان Paste کنید.');}});
 action('refresh',refresh);
+action('versionCheck',refresh);
 let searchTimer;$('search').addEventListener('input',()=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>renderList().catch(e=>status(e.message)),250);});
+$('version').textContent='Dashboard '+CORE_REVISION+' | Service Worker در حال بررسی';
 void refresh().catch(e=>status(e.message));
