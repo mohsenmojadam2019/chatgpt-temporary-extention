@@ -1,4 +1,4 @@
-import {CORE_REVISION,route,validId,derive,randomSalt,seal,open,merge,validateCapture} from './core.js';
+import {CORE_REVISION,route,captureRoute,validId,derive,randomSalt,seal,open,merge,validateCapture} from './core.js';
 import {read,write} from './db.js';
 import {writeMirrorFile} from './mirror.js';
 let queue=Promise.resolve(), mirrorQueue=Promise.resolve();
@@ -6,12 +6,45 @@ function enqueueMirror(){const next=mirrorQueue.catch(()=>{}).then(syncMirror);m
 function sequential(fn){const next=queue.catch(()=>{}).then(fn);queue=next;return next;}
 const meta=()=>read('meta','settings');
 const authorizedUI=s=>!s.tab?.url?.startsWith('https://chatgpt.com/')&&s.url?.startsWith(chrome.runtime.getURL(''));
+async function activeRoute(m,s){
+  if(!s.tab||!Number.isInteger(s.tab.id))return null;
+  try{
+    const tab=await chrome.tabs.get(s.tab.id);
+    return captureRoute(s,tab.url,m.url);
+  }catch{return null;}
+}
+async function ensureContent(tab){
+  let reply;
+  try{reply=await chrome.tabs.sendMessage(tab.id,{type:'vault-probe'});}
+  catch{}
+  if(reply?.revision===CORE_REVISION)return reply;
+  await chrome.scripting.executeScript({target:{tabId:tab.id},files:['content.js']});
+  reply=await chrome.tabs.sendMessage(tab.id,{type:'vault-probe'});
+  if(reply?.revision!==CORE_REVISION)throw Error('اسکریپت ضبط به نسخه فعال متصل نشد.');
+  return reply;
+}
 async function broadcast(enabled){
   const tabs=await chrome.tabs.query({url:'https://chatgpt.com/*'});
   await Promise.allSettled(tabs.filter(t=>t.id&&route(t.url)).map(async tab=>{
-    try{await chrome.tabs.sendMessage(tab.id,{type:'settings-changed'});}
-    catch{if(enabled)await chrome.scripting.executeScript({target:{tabId:tab.id},files:['content.js']});}
+    if(enabled)await ensureContent(tab);
+    await chrome.tabs.sendMessage(tab.id,{type:'settings-changed'});
   }));
+}
+// This operation must run outside the serialized write queue because a
+// content script awaits capture acknowledgement before answering.
+async function scanTabs(){
+  const settings=await meta();
+  if(!settings?.enabled)throw Error('ابتدا ضبط خودکار را فعال کنید.');
+  const tabs=(await chrome.tabs.query({url:'https://chatgpt.com/*'})).filter(t=>t.id&&route(t.url));
+  return {tabs:await Promise.all(tabs.map(async tab=>{
+    const label=tab.title||'چت موقت';
+    try{
+      await ensureContent(tab);
+      const result=await chrome.tabs.sendMessage(tab.id,{type:'vault-capture-now'});
+      if(result?.revision!==CORE_REVISION)throw Error('پاسخ اسکریپت نامعتبر است.');
+      return {label,ok:!!result.ok,reason:result.reason||'',visible:result.visible||0,count:result.count||0};
+    }catch(e){return {label,ok:false,reason:String(e.message||e),visible:0,count:0};}
+  }))};
 }
 async function mirrorOne(record,folder){
   if(!folder)return;
@@ -22,8 +55,8 @@ async function mirrorOne(record,folder){
 }
 async function capture(m,s){
   if(s.frameId!==0||!s.tab)throw Error('Unauthorized source');
-  const from=route(s.url),current=route(s.tab.url),claimed=route(m.url);
-  if(!from||from!==current||current!==claimed)throw Error('Temporary chat route changed');
+  const from=await activeRoute(m,s);
+  if(!from)throw Error('مسیر فعلی چت موقت تأیید نشد.');
   const settings=await meta();if(!settings?.enabled)return {enabled:false};
   const id=from==='draft'?m.id:from;
   if(!validId(id)||(from==='draft'&&!id.startsWith('d-'))||id!==m.id)throw Error('Invalid chat identity');
@@ -56,7 +89,8 @@ async function syncMirror(){
 }
 async function handle(m,s){
   if(m?.type==='capture')return capture(m,s);
-  if(m?.type==='status'&&s.tab&&route(s.tab.url)&&route(s.url)){
+  if(m?.type==='status'&&s.tab&&!authorizedUI(s)){
+    if(!await activeRoute(m,s))return {enabled:false,reason:'مسیر فعلی چت موقت تأیید نشد.'};
     const settings=await meta();return {enabled:!!settings?.enabled};
   }
   if(!authorizedUI(s))throw Error('Unauthorized request');
@@ -110,10 +144,10 @@ async function handle(m,s){
   }
 }
 chrome.runtime.onMessage.addListener((m,s,respond)=>{
-  const task=m?.type==='mirror-now'&&authorizedUI(s)?enqueueMirror().then(async()=>({mirror:await read('meta','mirrorStatus')||null})):sequential(()=>handle(m,s));
+  const task=m?.type==='scan-tabs'&&authorizedUI(s)?scanTabs():m?.type==='mirror-now'&&authorizedUI(s)?enqueueMirror().then(async()=>({mirror:await read('meta','mirrorStatus')||null})):sequential(()=>handle(m,s));
   task.then(r=>respond({ok:true,...r}),e=>respond({ok:false,error:String(e.message||e)}));return true;
 });
-chrome.alarms.onAlarm.addListener(a=>{if(a.name==='mirror')enqueueMirror().catch(()=>{});});
+chrome.alarms.onAlarm.addListener(a=>{if(a.name==='mirror'){enqueueMirror().catch(()=>{});void meta().then(s=>s?.enabled?broadcast(true):null).catch(()=>{});}});
 async function schedule(){try{if(!await chrome.alarms.get('mirror'))await chrome.alarms.create('mirror',{periodInMinutes:0.5});}catch{}}
 chrome.runtime.onStartup.addListener(()=>{void schedule();void enqueueMirror().catch(()=>{});void meta().then(s=>s?.enabled?broadcast(true):null).catch(()=>{});});
 chrome.runtime.onInstalled.addListener(()=>{void schedule();void meta().then(s=>s?.enabled?broadcast(true):null).catch(()=>{});});

@@ -1,5 +1,5 @@
 export const FORMAT = 1;
-export const CORE_REVISION = '1.0.2';
+export const CORE_REVISION = '1.0.3';
 export function workerMatches(status){return status?.coreRevision===CORE_REVISION;}
 export const enc = new TextEncoder();
 const dec = new TextDecoder();
@@ -12,6 +12,17 @@ export function route(raw) {
     if(u.pathname === '/') return 'draft';
   } catch {}
   return null;
+}
+// The sender document URL can lag behind SPA history navigation. Trust its
+// origin, but require the current browser tab route and the claimed route to match.
+export function captureRoute(sender,currentUrl,claimedUrl){
+  try{
+    if(sender?.frameId!==0||!Number.isInteger(sender.tab?.id))return null;
+    if(sender.documentLifecycle&&sender.documentLifecycle!=='active')return null;
+    if(new URL(sender.url).origin!=='https://chatgpt.com')return null;
+    const current=route(currentUrl);
+    return current&&current===route(claimedUrl)?current:null;
+  }catch{return null;}
 }
 export function b64(bytes) {
   let s=''; for(let i=0;i<bytes.length;i+=8192) s+=String.fromCharCode(...bytes.subarray(i,i+8192)); return btoa(s);

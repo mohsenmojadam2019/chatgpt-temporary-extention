@@ -62,6 +62,21 @@ action('create',async()=>{
   const p=normalizePassphrase($('password').value);if(p!==normalizePassphrase($('confirm').value))throw Error('عبارت‌های رمز یکسان نیستند.');
   await call({type:'setup',passphrase:p});$('password').value=$('confirm').value='';status('صندوق ایجاد شد. در تب‌های چت موقت باز، منتظر نشان سبز تأیید ذخیره بمانید؛ چت موقت را بازخوانی نکنید.');await refresh();
 });
+action('scan',async()=>{
+  $('diagnostics').textContent='در حال بررسی تب‌های موقت باز…';
+  try{
+    await checkWorker();
+    const r=await call({type:'scan-tabs'});
+    const panel=$('diagnostics');panel.replaceChildren();
+    if(!r.tabs.length)panel.textContent='هیچ تب موقت با نشانه temporary-chat=true شناسایی نشد.';
+    for(const t of r.tabs){
+      const p=document.createElement('p');
+      p.textContent=(t.ok?'✓ ':'✗ ')+t.label+' | '+t.visible+' پیام شناسایی‌شده | '+t.count+' پیام ثبت‌شده | '+t.reason;
+      panel.append(p);
+    }
+    await refresh();
+  }catch(e){$('diagnostics').textContent=e.message;throw e;}
+});
 action('toggle',async()=>{await call({type:'toggle',enabled:!enabled});await refresh();});
 action('folder',async()=>{
   if(!window.showDirectoryPicker)throw Error('انتخاب پوشه در این مرورگر در دسترس نیست؛ از خروجی JSON استفاده کنید.');

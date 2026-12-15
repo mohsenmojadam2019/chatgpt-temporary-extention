@@ -1,0 +1,63 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import {readFile} from 'node:fs/promises';
+const source=await readFile(new URL('../extension/content.js',import.meta.url),'utf8');
+const TEMP='https://chatgpt.com/c/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa?temporary-chat=true';
+const NORMAL='https://chatgpt.com/c/bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
+function fixtureNode(role,id,text,order,turn=false){
+  return {
+    innerText:text,textContent:text,
+    getAttribute(name){return name==='data-message-id'?id:name===(turn?'data-turn':'data-message-author-role')?role:null;},
+    matches(selector){return !turn&&selector==='[data-message-author-role]';},
+    closest(){return null;},querySelector(){return null;},
+    compareDocumentPosition(other){return order<other.order?4:2;},order
+  };
+}
+test('content script sends visible messages, supports fallback turn DOM, and stops on normal chat',async()=>{
+  let location=new URL(TEMP),enabled=false,listener=null,interval=null;
+  const user=fixtureNode('user','user-one','fixture question',1);
+  const assistant=fixtureNode('assistant','assistant-one','fixture answer',2,true);
+  const root={querySelectorAll(selector){return selector.startsWith('[data-message-author-role')?[user]:selector.startsWith('[data-turn')?[assistant]:[];}};
+  const calls=[],notices=[];
+  const doc={
+    querySelector(selector){return selector==='main'?root:null;},querySelectorAll(){return [];},
+    body:{append(n){notices.push(n);}},createElement(){return {style:{},textContent:'',setAttribute(){},remove(){}};},
+    addEventListener(){},removeEventListener(){},visibilityState:'visible'
+  };
+  const ctx=vm.createContext({
+    URL,Node:{DOCUMENT_POSITION_FOLLOWING:4},Date,crypto:globalThis.crypto,
+    get location(){return location;},document:doc,
+    window:{addEventListener(){},removeEventListener(){}},
+    MutationObserver:class{observe(){}disconnect(){}},
+    setInterval(fn){interval=fn;return 1;},clearInterval(){},
+    setTimeout(){return 1;},clearTimeout(){},
+    chrome:{runtime:{sendMessage:async m=>{
+      calls.push(m);if(m.type==='status')return {ok:true,enabled};
+      if(m.type==='capture')return {ok:true,enabled:true,saved:true,count:m.messages.length};
+      throw Error('unexpected message');
+    },onMessage:{addListener(fn){listener=fn;},removeListener(){}}}}
+  });
+  vm.runInContext(source,ctx);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(calls.filter(m=>m.type==='capture').length,0);
+  assert.ok(listener);
+  const invoke=m=>new Promise(resolve=>listener(m,{},resolve));
+  assert.equal((await invoke({type:'vault-probe'})).revision,'1.0.3');
+  enabled=true;
+  const r=await invoke({type:'vault-capture-now'});
+  assert.equal(r.ok,true);assert.equal(r.visible,2);assert.equal(r.count,2);
+  const capture=calls.find(m=>m.type==='capture');
+  assert.equal(capture.id,'c-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa');
+  assert.deepEqual(JSON.parse(JSON.stringify(capture.messages)),[
+    {id:'user-one',role:'user',text:'fixture question'},
+    {id:'assistant-one',role:'assistant',text:'fixture answer'}
+  ]);
+  assert.match(notices.at(-1).textContent,/۲|2/);
+  const before=calls.filter(m=>m.type==='capture').length;
+  location=new URL(NORMAL);interval();
+  const stopped=await invoke({type:'vault-capture-now'});
+  assert.equal(stopped.ok,false);
+  assert.equal(calls.filter(m=>m.type==='capture').length,before);
+  ctx.__temporaryChatVaultInstance.dispose();
+});

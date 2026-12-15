@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtemp,writeFile,readFile,rm,rename} from 'node:fs/promises';
 import {join} from 'node:path';
 import 'fake-indexeddb/auto';
-import {CORE_REVISION,workerMatches,normalizePassphrase,route,merge,derive,randomSalt,seal,open,validateCapture,transcript} from '../extension/core.js';
+import {CORE_REVISION,workerMatches,normalizePassphrase,route,captureRoute,merge,derive,randomSalt,seal,open,validateCapture,transcript} from '../extension/core.js';
 import {mirrorFileName,writeMirrorFile} from '../extension/mirror.js';
 const A='c-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',B='c-bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
 const url=id=>'https://chatgpt.com/c/'+id.slice(2)+'?temporary-chat=true';
@@ -61,12 +61,12 @@ test('1000 independent disk file reopen/decryption cycles, two distinct archives
   }finally{await rm(directory,{recursive:true,force:true});}
 });
 test('service worker integration: opt-in, separate chats, strict route, concurrent writes, reopen DB and restore',async()=>{
-  let listener;const injected=[];
+  let listener;const injected=[],probed=new Set();
   const event=()=>({addListener(){}});
-  globalThis.chrome={runtime:{getURL:p=>'chrome-extension://fixture/'+p,onMessage:{addListener(fn){listener=fn;}},onStartup:event(),onInstalled:event()},tabs:{query:async()=>[{id:11,url:url(A)},{id:12,url:'https://chatgpt.com/c/normalchat'},{id:13,url:url(B)}],sendMessage:async()=>{throw Error('No receiver');}},scripting:{executeScript:async x=>injected.push(x.target.tabId)},alarms:{get:async()=>({}),create:async()=>{},onAlarm:event()}};
+  globalThis.chrome={runtime:{getURL:p=>'chrome-extension://fixture/'+p,onMessage:{addListener(fn){listener=fn;}},onStartup:event(),onInstalled:event()},tabs:{query:async()=>[{id:11,url:url(A),title:'fixture A'},{id:12,url:'https://chatgpt.com/c/normalchat'},{id:13,url:url(B),title:'fixture B'}],get:async id=>({url:id===11?url(A):id===13?url(B):'https://chatgpt.com/c/normalchat'}),sendMessage:async (id,m)=>{if(!probed.has(id))return undefined;if(m.type==='vault-probe')return {revision:CORE_REVISION};if(m.type==='vault-capture-now')return {revision:CORE_REVISION,ok:true,visible:1,count:1,reason:'fixture'};return {revision:CORE_REVISION};}},scripting:{executeScript:async x=>{injected.push(x.target.tabId);probed.add(x.target.tabId);}},alarms:{get:async()=>({}),create:async()=>{},onAlarm:event()}};
   await import('../extension/background.js');
   const ui={url:'chrome-extension://fixture/vault.html'};
-  const sender=id=>({frameId:0,url:url(id),tab:{id:5,url:url(id)}});
+  const sender=id=>({frameId:0,url:url(id),tab:{id:id===A?11:13,url:url(id)}});
   const send=(m,s=ui)=>new Promise(resolve=>{assert.equal(listener(m,s,resolve),true);});
   const capture=(id,messages,s=sender(id))=>send({type:'capture',...payload(id,messages)},s);
   assert.equal((await capture(A,[msg('u','user','before consent')])).enabled,false);
@@ -74,12 +74,16 @@ test('service worker integration: opt-in, separate chats, strict route, concurre
   assert.equal((await send({type:'status'})).coreRevision,CORE_REVISION);
   assert.equal((await send({type:'setup',passphrase:'4826'})).ok,true);
   assert.deepEqual(injected.sort((a,b)=>a-b),[11,13]);
+  const scan=await send({type:'scan-tabs'});assert.equal(scan.ok,true);assert.equal(scan.tabs.length,2);assert.ok(scan.tabs.every(t=>t.ok&&t.count===1));assert.equal(injected.length,2);
+  assert.equal((await send({type:'scan-tabs'},sender(A))).ok,false);
+  const spaSender={...sender(A),url:'https://chatgpt.com/'};
+  assert.equal((await send({type:'status',url:url(A)},spaSender)).enabled,true);
   const regular={frameId:0,url:'https://chatgpt.com/c/aaaaaaaa',tab:{id:1,url:'https://chatgpt.com/c/aaaaaaaa'}};
   assert.equal((await capture(A,[msg('u','user','normal chat')],regular)).ok,false);
   assert.equal((await capture(B,[msg('u','user','spoof')],sender(A))).ok,false);
   assert.equal((await send({type:'list'},sender(A))).ok,false);
   const results=await Promise.all([
-    capture(A,[msg('u','user','chat A')]),capture(B,[msg('u','user','chat B')]),
+    capture(A,[msg('u','user','chat A')],spaSender),capture(B,[msg('u','user','chat B')]),
     capture(A,[msg('u','user','chat A'),msg('a','assistant','response A')])
   ]);
   assert.ok(results.every(r=>r.ok&&r.saved));
@@ -144,4 +148,14 @@ test('disk mirror writes distinct vault namespaces, denied permissions and faile
   assert.equal(normalizePassphrase('۱۲۳۴'),'1234');
   assert.equal(normalizePassphrase('١٢٣٤'),'1234');
   assert.equal(normalizePassphrase('۱۲۳۴-long-legacy'),'۱۲۳۴-long-legacy');
+});
+
+ test('SPA capture validates live temporary tab identity, not stale document route',()=>{
+ const s={frameId:0,tab:{id:11,url:'https://chatgpt.com/'},url:'https://chatgpt.com/'};
+ assert.equal(captureRoute(s,url(A),url(A)),A);
+ assert.equal(captureRoute(s,url(A),url(B)),null);
+ assert.equal(captureRoute(s,'https://chatgpt.com/c/aaaaaaaa',url(A)),null);
+ assert.equal(captureRoute({...s,frameId:1},url(A),url(A)),null);
+ assert.equal(captureRoute({...s,url:'https://example.com/'},url(A),url(A)),null);
+ assert.equal(captureRoute({...s,documentLifecycle:'cached'},url(A),url(A)),null);
 });
