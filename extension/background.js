@@ -43,7 +43,7 @@ async function directSnapshot(tab){
   const p=injected.find(x=>x.frameId===0)?.result;
   if(!p?.ok)throw Error(p?.reason||'داده از صفحه دریافت نشد.');
   if(route(p.url)!==expected||p.id!==expected)throw Error('شناسه مکالمه معتبر نیست.');
-  if(!p.messages.length&&!p.draft)throw Error('هیچ پیام قابل مشاهده‌ای شناسایی نشد.');
+  if(!p.messages.length&&!p.draft)throw Error('هیچ پیام قابل مشاهده‌ای شناسایی نشد. '+(p.diagnostics||''));
   const after=await chrome.tabs.get(tab.id);
   if(route(after.url)!==expected)throw Error('مسیر مکالمه هنگام ثبت تغییر کرد.');
   const saved=await sequential(async()=>{

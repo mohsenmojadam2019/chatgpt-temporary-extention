@@ -1,5 +1,5 @@
 export const FORMAT = 1;
-export const CORE_REVISION = '1.0.4';
+export const CORE_REVISION = '1.0.5';
 export function workerMatches(status){return status?.coreRevision===CORE_REVISION;}
 export const enc = new TextEncoder();
 const dec = new TextDecoder();

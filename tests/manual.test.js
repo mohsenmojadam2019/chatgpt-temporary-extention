@@ -1,0 +1,26 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import 'fake-indexeddb/auto';
+import {derive,randomSalt} from '../extension/core.js';
+import {read,write} from '../extension/db.js';
+import {saveManual,listLocal,readLocal} from '../extension/manual.js';
+test('manual recovery persists independent of service worker, verifies readback and retains separate records',async()=>{
+  await assert.rejects(saveManual('fixture','not configured'));
+  const salt=randomSalt(),key=await derive('fixture-only-passphrase',salt);
+  await write('meta',{enabled:false,key,salt},'settings');
+  await assert.rejects(saveManual('fixture','   '));
+  const first=await saveManual('first fixture','First user and assistant transcript');
+  const second=await saveManual('second fixture','Second transcript');
+  assert.notEqual(first.id,second.id);
+  const items=await listLocal();
+  assert.equal(items.length,2);
+  assert.ok(items.every(a=>a.source==='manual'));
+  assert.equal((await readLocal(first.id)).messages[0].text,'First user and assistant transcript');
+  const stored=await read('archives',first.id);
+  assert.ok(!JSON.stringify(stored).includes('First user and assistant transcript'));
+  const fresh=await import('../extension/db.js?manual-reopen');
+  const {open}=await import('../extension/core.js');
+  const saved=await fresh.read('archives',second.id);
+  assert.equal((await open(saved,(await fresh.read('meta','settings')).key)).messages[0].text,'Second transcript');
+  (await fresh.database()).close();
+});

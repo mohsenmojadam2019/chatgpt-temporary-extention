@@ -1,6 +1,6 @@
 (()=>{
 'use strict';
-const revision='1.0.4';
+const revision='1.0.5';
 const prior=globalThis.__temporaryChatVaultInstance;
 if(prior?.revision===revision)return;
 prior?.dispose?.();
@@ -12,16 +12,27 @@ function route(){
   const m=u.pathname.match(/^\/c\/([a-z0-9-]{8,80})\/?$/i);
   return m?'c-'+m[1].toLowerCase():u.pathname==='/'?'draft':null;
 }
+function roleOf(node){
+    const direct=node.getAttribute('data-message-author-role')||node.getAttribute('data-turn');
+    if(direct==='user'||direct==='assistant')return direct;
+    const label=(node.getAttribute('aria-label')||node.querySelector('h5,h6,[role="heading"]')?.textContent||'').trim();
+    if(/^(?:you said|you|شما گفتید|شما)[:：؟]?$/i.test(label))return 'user';
+    if(/^(?:chatgpt said|chatgpt|دستیار|چت جی‌پی‌تی)[:：؟]?$/i.test(label))return 'assistant';
+    return null;
+  }
 function collect(){
   const root=document.querySelector('main')||document;
   const nodes=[...document.querySelectorAll('[data-message-author-role="user"],[data-message-author-role="assistant"]')];
   for(const turn of root.querySelectorAll('[data-turn="user"],[data-turn="assistant"]')){
     if(!turn.matches('[data-message-author-role]')&&!turn.querySelector('[data-message-author-role="user"],[data-message-author-role="assistant"]'))nodes.push(turn);
   }
+  for(const turn of root.querySelectorAll('article[data-testid^="conversation-turn-"],article[data-turn-id]')){
+    if(roleOf(turn)&&!nodes.some(n=>n===turn||turn.contains(n)))nodes.push(turn);
+  }
   nodes.sort((a,b)=>a===b?0:a.compareDocumentPosition(b)&Node.DOCUMENT_POSITION_FOLLOWING?-1:1);
   const list=[],seen=new Set();
   for(const [i,node] of nodes.entries()){
-    const role=node.getAttribute('data-message-author-role')||node.getAttribute('data-turn');
+    const role=roleOf(node);
     if(role!=='user'&&role!=='assistant')continue;
     const stable=node.getAttribute('data-message-id')||node.closest('[data-message-id]')?.getAttribute('data-message-id');
     const id=stable||node.closest('[data-testid^="conversation-turn-"]')?.getAttribute('data-testid')||role+':'+i;
@@ -85,7 +96,7 @@ async function captureImpl(force){
   const currentDraft=routeKey==='draft'&&!touched?'':draft();
   if(!messages.length&&!currentDraft&&!touched){
     notice('ضبط فعال است · هنوز پیامی شناسایی نشده','wait');
-    return result(false,'پیام قابل مشاهده شناسایی نشد.',0);
+    return result(false,'پیام شناسایی نشد | role='+document.querySelectorAll('[data-message-author-role]').length+' | turn='+document.querySelectorAll('[data-turn]').length+' | article='+document.querySelectorAll('article[data-testid^="conversation-turn-"],article[data-turn-id]').length,0);
   }
   const id=archiveId,url=location.href,p={type:'capture',id,url,messages,draft:currentDraft,draftTouched:touched};
   const json=JSON.stringify(p);

@@ -43,7 +43,7 @@ test('content script sends visible messages, supports fallback turn DOM, and sto
   assert.equal(calls.filter(m=>m.type==='capture').length,0);
   assert.ok(listener);
   const invoke=m=>new Promise(resolve=>listener(m,{},resolve));
-  assert.equal((await invoke({type:'vault-probe'})).revision,'1.0.4');
+  assert.equal((await invoke({type:'vault-probe'})).revision,'1.0.5');
   enabled=true;
   const r=await invoke({type:'vault-capture-now'});
   assert.equal(r.ok,true);assert.equal(r.visible,2);assert.equal(r.count,2);
@@ -72,4 +72,20 @@ test('direct snapshot recognizes explicit visible message roles and rejects norm
  assert.equal(snap(id).messages.length,2);
  assert.equal(snap('c-bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb').ok,false);
  ctx.location=new URL(NORMAL);assert.equal(snap(id).ok,false);
+});
+
+test('direct snapshot recognizes explicit heading roles inside conversation turn articles',()=>{
+ const make=(label,id,text,order)=>({
+   innerText:text,textContent:text,order,
+   getAttribute(k){return k==='data-message-id'?id:null;},
+   matches(){return false;},contains(){return false;},closest(){return null;},
+   querySelector(sel){return sel==='h5,h6,[role="heading"]'?{textContent:label}:null;},
+   compareDocumentPosition(other){return order<other.order?4:2;}
+ });
+ const nodes=[make('You said:','u-heading','Fixture question',1),make('ChatGPT said:','a-heading','Fixture response',2),make('Unrelated','ignore','Not a message',3)];
+ const doc={querySelectorAll:s=>s.startsWith('article')?nodes:[],querySelector:()=>null};
+ const ctx=vm.createContext({URL,Node:{DOCUMENT_POSITION_FOLLOWING:4},location:new URL(TEMP),document:doc});
+ const result=vm.runInContext('('+snapshotVisible.toString()+')',ctx)('c-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa');
+ assert.equal(result.messages.length,2);
+ assert.deepEqual(JSON.parse(JSON.stringify(result.messages.map(x=>x.role))),['user','assistant']);
 });
