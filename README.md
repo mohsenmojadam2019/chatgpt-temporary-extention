@@ -1,4 +1,4 @@
-# Temporary Chat Vault 1.0.5
+# Temporary Chat Vault 1.0.6
 
 افزونه محلی Chrome Manifest V3 برای نگهداری متن قابل مشاهده چت‌های موقت. هیچ درخواست شبکه، ارسال داده به سرور، خواندن کوکی یا توکن، یا تغییر API ChatGPT وجود ندارد.
 
@@ -59,3 +59,5 @@
 
 ### نجات دستی متن
 اگر نسخه داشبورد و Worker متفاوت است، از دکمه بارگذاری مجدد خود افزونه استفاده و داشبورد را دوباره باز کنید. چت‌های موقت را Refresh نکنید. برای نجات فوری، متن انتخاب‌شده مکالمه را در فرم نجات دستی Paste کنید. ثبت دستی بدون Worker در رکورد مستقل رمزنگاری و بازخوانی می‌شود؛ جایگزین ضبط خودکار یا بازیابی نشست نیست. گزارش تشخیص در حالت صفر فقط تعداد نشانگرهای DOM را نمایش می‌دهد.
+
+Version 1.0.6: supports the visible response wrappers verified from an owner-provided Elements screenshot. Explicit message-role selectors remain supported. The screenshot only establishes the assistant-side markup; actual user-message extraction must be verified separately. No capture of hidden application state or session data.

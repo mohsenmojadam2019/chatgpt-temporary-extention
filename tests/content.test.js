@@ -43,7 +43,7 @@ test('content script sends visible messages, supports fallback turn DOM, and sto
   assert.equal(calls.filter(m=>m.type==='capture').length,0);
   assert.ok(listener);
   const invoke=m=>new Promise(resolve=>listener(m,{},resolve));
-  assert.equal((await invoke({type:'vault-probe'})).revision,'1.0.5');
+  assert.equal((await invoke({type:'vault-probe'})).revision,'1.0.6');
   enabled=true;
   const r=await invoke({type:'vault-capture-now'});
   assert.equal(r.ok,true);assert.equal(r.visible,2);assert.equal(r.count,2);
@@ -88,4 +88,39 @@ test('direct snapshot recognizes explicit heading roles inside conversation turn
  const result=vm.runInContext('('+snapshotVisible.toString()+')',ctx)('c-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa');
  assert.equal(result.messages.length,2);
  assert.deepEqual(JSON.parse(JSON.stringify(result.messages.map(x=>x.role))),['user','assistant']);
+});
+
+test('current response wrapper from supplied Elements screenshot is captured without duplicate inner nodes',()=>{
+ const outerAttr={'data-dil-source-message-id':'fixture-stable-id','data-markdown-copy':'contents'};
+ const innerAttr={'data-dil-response':'','data-dil-message-id':'fixture-stable-id'};
+ function node(attrs,text,order){
+  return {innerText:text,textContent:text,order,attrs,children:[],
+   getAttribute(k){return this.attrs[k]??null;},
+   matches(selector){return selector.split(',').some(group=>{
+     const attrs=[...group.matchAll(/\[([\w-]+)(?:="([^"]*)")?\]/g)];
+     return attrs.length>0&&attrs.every(([,k,v])=>this.attrs[k]!==undefined&&(v===undefined||this.attrs[k]===v));
+   });},
+   closest(sel){return this.matches(sel)?this:this.parent?.closest(sel)||null;},
+   contains(n){return this===n||this.children.some(c=>c.contains(n));},
+   querySelector(sel){return this.children.find(c=>c.matches(sel))||null;},
+   getClientRects(){return [1];},
+   compareDocumentPosition(other){return order<other.order?4:2;}
+  };
+ }
+ const outer=node(outerAttr,'Fixture response part one',1);
+ const inner=node(innerAttr,'Fixture response part one',2);
+ outer.children=[inner];inner.parent=outer;
+ const second=node(outerAttr,'Fixture response part two',3);
+ const secondInner=node(innerAttr,'Fixture response part two',4);
+ second.children=[secondInner];secondInner.parent=second;
+ const unrelated=node({'data-dil-source-message-id':'unclassified','data-markdown-copy':'contents'},'Not a confirmed response',5);
+ const hidden=node({'data-dil-response':'','data-dil-message-id':'hidden-fixture'},'Hidden text',6);hidden.getClientRects=()=>[];
+ const nodes=[outer,inner,second,secondInner,unrelated,hidden];
+ const doc={querySelectorAll:s=>nodes.filter(n=>n.matches(s)),querySelector:()=>null};
+ const ctx=vm.createContext({URL,Node:{DOCUMENT_POSITION_FOLLOWING:4},location:new URL(TEMP),document:doc});
+ const result=vm.runInContext('('+snapshotVisible.toString()+')',ctx)('c-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa');
+ assert.equal(result.messages.length,1);
+ assert.equal(result.messages[0].id,'fixture-stable-id');
+ assert.equal(result.messages[0].role,'assistant');
+ assert.equal(result.messages[0].text,'Fixture response part one\n\nFixture response part two');
 });

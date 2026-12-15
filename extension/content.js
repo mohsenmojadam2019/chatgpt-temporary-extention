@@ -1,6 +1,6 @@
 (()=>{
 'use strict';
-const revision='1.0.5';
+const revision='1.0.6';
 const prior=globalThis.__temporaryChatVaultInstance;
 if(prior?.revision===revision)return;
 prior?.dispose?.();
@@ -15,6 +15,7 @@ function route(){
 function roleOf(node){
     const direct=node.getAttribute('data-message-author-role')||node.getAttribute('data-turn');
     if(direct==='user'||direct==='assistant')return direct;
+    if(node.matches('[data-dil-response][data-dil-message-id]')||(node.matches('[data-dil-source-message-id][data-markdown-copy="contents"]')&&node.querySelector('[data-dil-response][data-dil-message-id]')))return 'assistant';
     const label=(node.getAttribute('aria-label')||node.querySelector('h5,h6,[role="heading"]')?.textContent||'').trim();
     if(/^(?:you said|you|شما گفتید|شما)[:：؟]?$/i.test(label))return 'user';
     if(/^(?:chatgpt said|chatgpt|دستیار|چت جی‌پی‌تی)[:：؟]?$/i.test(label))return 'assistant';
@@ -29,17 +30,28 @@ function collect(){
   for(const turn of root.querySelectorAll('article[data-testid^="conversation-turn-"],article[data-turn-id]')){
     if(roleOf(turn)&&!nodes.some(n=>n===turn||turn.contains(n)))nodes.push(turn);
   }
+
+  // Current visible response wrappers: use the stable message ID and keep
+  // only one copy when an outer wrapper contains the inner response element.
+  const responseSelector='[data-dil-source-message-id][data-markdown-copy="contents"],[data-dil-response][data-dil-message-id]';
+  for(const node of document.querySelectorAll(responseSelector)){
+    const outer=node.closest('[data-dil-source-message-id][data-markdown-copy="contents"]');
+    if(outer&&outer!==node)continue;
+    if(!roleOf(node))continue;
+    if(nodes.some(n=>n===node||n.contains?.(node)||node.contains?.(n)))continue;
+    nodes.push(node);
+  }
   nodes.sort((a,b)=>a===b?0:a.compareDocumentPosition(b)&Node.DOCUMENT_POSITION_FOLLOWING?-1:1);
-  const list=[],seen=new Set();
+  const list=[],seen=new Map();
   for(const [i,node] of nodes.entries()){
+    if(node.getClientRects && node.getClientRects().length===0)continue;
     const role=roleOf(node);
     if(role!=='user'&&role!=='assistant')continue;
-    const stable=node.getAttribute('data-message-id')||node.closest('[data-message-id]')?.getAttribute('data-message-id');
+    const stable=node.getAttribute('data-message-id')||node.closest('[data-message-id]')?.getAttribute('data-message-id')||node.getAttribute('data-dil-source-message-id')||node.getAttribute('data-dil-message-id');
     const id=stable||node.closest('[data-testid^="conversation-turn-"]')?.getAttribute('data-testid')||role+':'+i;
-    if(seen.has(id))continue;
-    const body=node.matches('[data-message-author-role]')?node:node.querySelector('.markdown, .whitespace-pre-wrap, [data-message-content]')||node;
+    const body=node.matches('[data-message-author-role]')||node.matches(responseSelector)?node:node.querySelector('.markdown, .whitespace-pre-wrap, [data-message-content]')||node;
     const text=(body.innerText??body.textContent??'').trim();
-    if(text){seen.add(id);list.push({id,role,text,stable:!!stable});}
+    if(text){const existing=seen.get(id);if(!existing){const message={id,role,text,stable:!!stable};seen.set(id,message);list.push(message);}else if(existing.role===role&&node.matches(responseSelector)&&!existing.text.includes(text)){existing.text+='\n\n'+text;}}
   }
   return list;
 }
@@ -93,14 +105,17 @@ async function captureImpl(force){
   if(routeKey!=='draft'&&all.length){staleIds.clear();staleOrigin='';}
   observedIds=new Set(stableIds);
   const messages=routeKey==='draft'?[]:all.map(({id,role,text})=>({id,role,text}));
+  const userCount=messages.filter(m=>m.role==='user').length,assistantCount=messages.length-userCount;
+  const summary='کاربر: '+userCount+' | ChatGPT: '+assistantCount;
+  const partial=assistantCount>0&&userCount===0;
   const currentDraft=routeKey==='draft'&&!touched?'':draft();
   if(!messages.length&&!currentDraft&&!touched){
     notice('ضبط فعال است · هنوز پیامی شناسایی نشده','wait');
-    return result(false,'پیام شناسایی نشد | role='+document.querySelectorAll('[data-message-author-role]').length+' | turn='+document.querySelectorAll('[data-turn]').length+' | article='+document.querySelectorAll('article[data-testid^="conversation-turn-"],article[data-turn-id]').length,0);
+    return result(false,'پیام شناسایی نشد | role='+document.querySelectorAll('[data-message-author-role]').length+' | turn='+document.querySelectorAll('[data-turn]').length+' | article='+document.querySelectorAll('article[data-testid^="conversation-turn-"],article[data-turn-id]').length+' | response='+document.querySelectorAll('[data-dil-source-message-id][data-markdown-copy="contents"],[data-dil-response][data-dil-message-id]').length,0);
   }
   const id=archiveId,url=location.href,p={type:'capture',id,url,messages,draft:currentDraft,draftTouched:touched};
   const json=JSON.stringify(p);
-  if(!force&&json===last)return result(true,'بدون تغییر',messages.length,messages.length);
+  if(!force&&json===last)return result(true,'بدون تغییر · '+summary+(partial?' · فقط پاسخ‌ها شناسایی شدند':''),messages.length,messages.length);
   try{
     const r=await send(p);
     if(archiveId!==id||location.href!==url||disposed)return result(false,'مسیر تغییر کرد.',messages.length);
@@ -109,7 +124,7 @@ async function captureImpl(force){
     if(r.saved||r.unchanged){
       last=json;previousIds=new Set(stableIds);
       const n=r.count||0;
-      if(n||currentDraft||r.saved){notice('ذخیره محلی تأیید شد · '+n+' پیام');return result(true,'ثبت تأیید شد.',messages.length,n);}
+      if(n||currentDraft||r.saved){notice('ذخیره محلی تأیید شد · '+n+' پیام'+(partial?' · فقط پاسخ‌ها شناسایی شدند':''),partial?'wait':'ok');return result(true,'ثبت تأیید شد · '+summary+(partial?' · فقط پاسخ‌ها شناسایی شدند':''),messages.length,n);}
     }
     return result(false,'داده‌ای برای ثبت وجود ندارد.',messages.length);
   }catch(e){if(archiveId===id)notice('ذخیره جدید تأیید نشد','error');return result(false,String(e.message||e),messages.length);}

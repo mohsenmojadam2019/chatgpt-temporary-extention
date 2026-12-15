@@ -8,6 +8,7 @@ export function snapshotVisible(expectedId){
   function roleOf(node){
     const direct=node.getAttribute('data-message-author-role')||node.getAttribute('data-turn');
     if(direct==='user'||direct==='assistant')return direct;
+    if(node.matches('[data-dil-response][data-dil-message-id]')||(node.matches('[data-dil-source-message-id][data-markdown-copy="contents"]')&&node.querySelector('[data-dil-response][data-dil-message-id]')))return 'assistant';
     const label=(node.getAttribute('aria-label')||node.querySelector('h5,h6,[role="heading"]')?.textContent||'').trim();
     if(/^(?:you said|you|شما گفتید|شما)[:：؟]?$/i.test(label))return 'user';
     if(/^(?:chatgpt said|chatgpt|دستیار|چت جی‌پی‌تی)[:：؟]?$/i.test(label))return 'assistant';
@@ -22,19 +23,29 @@ export function snapshotVisible(expectedId){
   for(const turn of main.querySelectorAll('article[data-testid^="conversation-turn-"],article[data-turn-id]')){
     if(roleOf(turn)&&!nodes.some(n=>n===turn||turn.contains(n)))nodes.push(turn);
   }
+
+  // Current visible response wrappers: use the stable message ID and keep
+  // only one copy when an outer wrapper contains the inner response element.
+  const responseSelector='[data-dil-source-message-id][data-markdown-copy="contents"],[data-dil-response][data-dil-message-id]';
+  for(const node of document.querySelectorAll(responseSelector)){
+    const outer=node.closest('[data-dil-source-message-id][data-markdown-copy="contents"]');
+    if(outer&&outer!==node)continue;
+    if(!roleOf(node))continue;
+    if(nodes.some(n=>n===node||n.contains?.(node)||node.contains?.(n)))continue;
+    nodes.push(node);
+  }
   nodes.sort((a,b)=>a===b?0:a.compareDocumentPosition(b)&Node.DOCUMENT_POSITION_FOLLOWING?-1:1);
-  const seen=new Set(),messages=[];
+  const seen=new Map(),messages=[];
   for(const [i,node] of nodes.entries()){
     if(node.getClientRects && node.getClientRects().length===0)continue;
     const role=roleOf(node);
     if(!['user','assistant'].includes(role))continue;
-    const id=node.getAttribute('data-message-id')||node.closest('[data-message-id]')?.getAttribute('data-message-id')||node.closest('[data-testid^="conversation-turn-"]')?.getAttribute('data-testid')||role+':'+i;
-    if(seen.has(id))continue;
-    const body=node.matches(selector)?node:node.querySelector('.markdown, .whitespace-pre-wrap, [data-message-content]')||node;
+    const id=node.getAttribute('data-message-id')||node.closest('[data-message-id]')?.getAttribute('data-message-id')||node.getAttribute('data-dil-source-message-id')||node.getAttribute('data-dil-message-id')||node.closest('[data-testid^="conversation-turn-"]')?.getAttribute('data-testid')||role+':'+i;
+    const body=node.matches(selector)||node.matches(responseSelector)?node:node.querySelector('.markdown, .whitespace-pre-wrap, [data-message-content]')||node;
     const text=(body.innerText??body.textContent??'').trim();
-    if(text){seen.add(id);messages.push({id,role,text});}
+    if(text){const existing=seen.get(id);if(!existing){const message={id,role,text};seen.set(id,message);messages.push(message);}else if(existing.role===role&&node.matches(responseSelector)&&!existing.text.includes(text)){existing.text+='\n\n'+text;}}
   }
   const editor=document.querySelector('#prompt-textarea')||document.querySelector('textarea[data-testid="prompt-textarea"]');
   const draft=editor?(editor.value??editor.innerText??editor.textContent??''):'';
-  return {ok:true,id:expectedId,url:location.href,messages,draft,draftTouched:false,diagnostics:'role='+document.querySelectorAll('[data-message-author-role]').length+' | turn='+document.querySelectorAll('[data-turn]').length+' | article='+document.querySelectorAll('article[data-testid^="conversation-turn-"],article[data-turn-id]').length};
+  return {ok:true,id:expectedId,url:location.href,messages,draft,draftTouched:false,diagnostics:'role='+document.querySelectorAll('[data-message-author-role]').length+' | turn='+document.querySelectorAll('[data-turn]').length+' | article='+document.querySelectorAll('article[data-testid^="conversation-turn-"],article[data-turn-id]').length+' | response='+document.querySelectorAll('[data-dil-source-message-id][data-markdown-copy="contents"],[data-dil-response][data-dil-message-id]').length};
 }

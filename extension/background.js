@@ -51,7 +51,8 @@ async function directSnapshot(tab){
     if(route(latest.url)!==expected)throw Error('مسیر مکالمه هنگام ثبت تغییر کرد.');
     return saveSnapshot(expected,p);
   });
-  return {ok:!!saved.enabled&&(saved.saved||saved.unchanged)&&!!(saved.count||p.draft),reason:'ثبت مستقیم محلی',visible:p.messages.length,count:saved.count||0};
+  const users=p.messages.filter(m=>m.role==='user').length,assistants=p.messages.length-users;
+  return {ok:!!saved.enabled&&(saved.saved||saved.unchanged)&&!!(saved.count||p.draft),reason:'ثبت مستقیم محلی · کاربر: '+users+' | ChatGPT: '+assistants+(assistants&&!users?' · فقط پاسخ‌ها شناسایی شدند':''),visible:p.messages.length,count:saved.count||0};
 }
 let scanning=null;
 function scanOnce(){
